@@ -8,6 +8,7 @@ import (
 var (
 	ErrJobNotFound   = errors.New("that job doesn't exist")
 	ErrJobOldAttempt = errors.New("you lost this job, throw the result away")
+	ErrNoPendingJobs = errors.New("no pending jobs in the store")
 )
 
 type State int
@@ -71,7 +72,7 @@ func (s *Store) Submit(jobID int, requestID, command string, args []string, time
 
 func (s *Store) Assign(workerID string) (Job, error) {
 	if len(s.queue) == 0 {
-		return Job{}, errors.New("no pending jobs in the store")
+		return Job{}, ErrNoPendingJobs
 	}
 
 	jobID := s.queue[0]
@@ -112,18 +113,37 @@ func (s *Store) Finish(jobID, attemptNo, exitCode int, output string) error {
 		return nil
 	}
 
+	s.jobs[jobID] = job
+	s.retryOrFail(jobID, attemptNo)
+	return nil
+}
+
+func (s *Store) Expire(jobID, attemptNo int) error {
+	job, ok := s.jobs[jobID]
+
+	if !ok {
+		return ErrJobNotFound
+	}
+
+	if job.State != Running || job.Attempt != attemptNo {
+		return ErrJobOldAttempt
+	}
+
+	s.retryOrFail(jobID, attemptNo)
+	return nil
+}
+
+func (s *Store) retryOrFail(jobID, attemptNo int) {
+	job := s.jobs[jobID]
 	leftAttempts := job.MaxAttempts - attemptNo
 
 	if leftAttempts > 0 {
 		job.State = Pending
 		job.WorkerID = ""
 		s.jobs[jobID] = job
-		s.queue = append(s.queue, job.ID)
-
-		return nil
+		s.queue = append(s.queue, jobID)
+	} else {
+		job.State = Failed
+		s.jobs[jobID] = job
 	}
-
-	job.State = Failed
-	s.jobs[jobID] = job
-	return nil
 }
