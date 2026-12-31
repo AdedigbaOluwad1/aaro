@@ -5,6 +5,11 @@ import (
 	"time"
 )
 
+var (
+	ErrJobNotFound   = errors.New("that job doesn't exist")
+	ErrJobOldAttempt = errors.New("you lost this job, throw the result away")
+)
+
 type State int
 
 const (
@@ -75,7 +80,7 @@ func (s *Store) Assign(workerID string) (Job, error) {
 	job, ok := s.jobs[jobID]
 
 	if !ok {
-		return Job{}, errors.New("job not found in the store")
+		return Job{}, ErrJobNotFound
 	}
 
 	job.State = Running
@@ -84,4 +89,41 @@ func (s *Store) Assign(workerID string) (Job, error) {
 	s.jobs[jobID] = job
 
 	return job, nil
+}
+
+func (s *Store) Finish(jobID, attemptNo, exitCode int, output string) error {
+	job, ok := s.jobs[jobID]
+
+	if !ok {
+		return ErrJobNotFound
+	}
+
+	if job.State != Running || job.Attempt != attemptNo {
+		return ErrJobOldAttempt
+	}
+
+	job.Output = output
+	job.ExitCode = exitCode
+
+	if job.ExitCode == 0 {
+		job.State = Succeeded
+		s.jobs[jobID] = job
+
+		return nil
+	}
+
+	leftAttempts := job.MaxAttempts - attemptNo
+
+	if leftAttempts > 0 {
+		job.State = Pending
+		job.WorkerID = ""
+		s.jobs[jobID] = job
+		s.queue = append(s.queue, job.ID)
+
+		return nil
+	}
+
+	job.State = Failed
+	s.jobs[jobID] = job
+	return nil
 }

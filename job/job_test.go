@@ -1,6 +1,7 @@
 package job
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -84,5 +85,28 @@ func TestAssignFirstJob(t *testing.T) {
 
 	if l := len(q); l != 1 {
 		t.Fatalf("wrong store queue length. expected %d, got %d", 1, l)
+	}
+}
+
+func TestFinishTestOldAttempt(t *testing.T) {
+	s := NewStore()
+	s.Submit(1, "abc", "npm", []string{}, 2*time.Second, 2)
+	s.Assign("w1")
+	s.Finish(1, 1, 1, "")
+	s.Assign("w2")
+	err := s.Finish(1, 1, 0, "")
+
+	if !errors.Is(err, ErrJobOldAttempt) {
+		t.Errorf("Finish(): wrong type of returned. expected ErrJobOldAttempt")
+	}
+
+	job := s.jobs[1]
+
+	if st := job.State; st != Running {
+		t.Errorf("wrong job state. expected %d, got %d", Running, st)
+	}
+
+	if a := job.Attempt; a != 2 {
+		t.Errorf("wrong job attempt. expected %d, got %d", 2, a)
 	}
 }
