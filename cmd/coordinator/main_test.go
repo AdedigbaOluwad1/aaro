@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/adedigbaoluwad1/aaro/job"
@@ -57,5 +60,35 @@ func TestSubmitKeepsArgs(t *testing.T) {
 
 	if want := []string{"hello"}; !reflect.DeepEqual(got.Args, want) {
 		t.Errorf("job args = %q, want %q", got.Args, want)
+	}
+}
+
+func TestSubmitManyAtOnce(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+	const clients = 100
+	ids := make([]int, clients)
+
+	var wg sync.WaitGroup
+	for i := range clients {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := submit(srv, fmt.Sprintf(`{"request_id":"r%d","command":"echo"}`, i))
+			var resp submitResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Errorf("client %d got an unreadable answer: %v", i, err)
+				return
+			}
+			ids[i] = resp.ID
+		}()
+	}
+	wg.Wait()
+
+	seen := make(map[int]bool)
+	for i, id := range ids {
+		if seen[id] {
+			t.Errorf("client %d got ID %d, which another client already has", i, id)
+		}
+		seen[id] = true
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/adedigbaoluwad1/aaro/job"
@@ -13,6 +14,7 @@ import (
 type server struct {
 	store  *job.Store
 	nextID int
+	mu     sync.Mutex
 }
 
 type submitRequest struct {
@@ -44,8 +46,10 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.mu.Lock()
 	newJobID := s.store.Submit(s.nextID, req.RequestID, req.Command, req.Args, 60*time.Second, 3)
 	s.nextID++
+	s.mu.Unlock()
 
 	resp := submitResponse{newJobID}
 
@@ -61,6 +65,7 @@ func main() {
 	srv := &server{
 		store:  job.NewStore(),
 		nextID: 1,
+		mu:     sync.Mutex{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth)
