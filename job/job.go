@@ -1,10 +1,10 @@
 package job
 
-import "errors"
+type State int
 
-func sillyJob(jobID string) (state string, err error) {
-	if len(jobID) < 1 {
-		return "", errors.New("job id cannot be empty")
-	}
-	return "pending", nil
-}
+const (
+	Pending State = iota
+	Running
+	Succeeded
+	Failed
+)
