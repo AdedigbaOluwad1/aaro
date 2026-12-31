@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/adedigbaoluwad1/aaro/api"
 	"github.com/adedigbaoluwad1/aaro/job"
 )
 
@@ -207,7 +208,7 @@ func TestWorkManyWorkersAtOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			w := askForWork(srv, fmt.Sprintf(`{"worker_id":"w%d"}`, i))
-			var resp workResponse
+			var resp api.WorkResponse
 			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 				t.Errorf("worker %d got an unreadable answer: %v", i, err)
 				return

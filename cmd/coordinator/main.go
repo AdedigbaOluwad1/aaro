@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/adedigbaoluwad1/aaro/api"
 	"github.com/adedigbaoluwad1/aaro/job"
 )
 
@@ -34,24 +35,6 @@ type jobResponse struct {
 	State    string `json:"state"`
 	Attempt  int    `json:"attempt"`
 	ExitCode int    `json:"exit_code"`
-	Output   string `json:"output"`
-}
-
-type workRequest struct {
-	WorkerID string `json:"worker_id"`
-}
-
-type workResponse struct {
-	ID             int      `json:"id"`
-	Attempt        int      `json:"attempt"`
-	Command        string   `json:"command"`
-	Args           []string `json:"args"`
-	TimeoutSeconds int      `json:"timeout_seconds"`
-}
-
-type reportResultRequest struct {
-	Attempt  int    `json:"attempt"`
-	ExitCode *int   `json:"exit_code"`
 	Output   string `json:"output"`
 }
 
@@ -119,7 +102,7 @@ func (s *server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleWork(w http.ResponseWriter, r *http.Request) {
-	var req workRequest
+	var req api.WorkRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
 
 	if err != nil {
@@ -145,7 +128,7 @@ func (s *server) handleWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res := workResponse{
+	res := api.WorkResponse{
 		ID:             j.ID,
 		Attempt:        j.Attempt,
 		Command:        j.Command,
@@ -165,7 +148,7 @@ func (s *server) handleReportResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req reportResultRequest
+	var req api.ResultRequest
 	err = json.NewDecoder(r.Body).Decode(&req)
 
 	if err != nil {
