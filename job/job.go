@@ -30,13 +30,35 @@ type Job struct {
 type Store struct {
 	jobs       map[int]Job
 	queue      []int
-	requestIDS map[string]int
+	requestIDs map[string]int
 }
 
-func New() *Store {
+func NewStore() *Store {
 	return &Store{
 		jobs:       make(map[int]Job),
 		queue:      nil,
-		requestIDS: make(map[string]int),
+		requestIDs: make(map[string]int),
 	}
+}
+
+func (s *Store) Submit(jobID int, requestID, command string, args []string, timeout time.Duration, maxAttempts int) int {
+	if existingID, ok := s.requestIDs[requestID]; ok {
+		return existingID
+	}
+
+	newJob := Job{
+		ID:          jobID,
+		RequestID:   requestID,
+		Command:     command,
+		Args:        args,
+		Timeout:     timeout,
+		MaxAttempts: maxAttempts,
+		State:       Pending,
+	}
+
+	s.jobs[newJob.ID] = newJob
+	s.queue = append(s.queue, newJob.ID)
+	s.requestIDs[newJob.RequestID] = newJob.ID
+
+	return newJob.ID
 }
