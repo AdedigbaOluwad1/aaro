@@ -49,6 +49,12 @@ type workResponse struct {
 	TimeoutSeconds int      `json:"timeout_seconds"`
 }
 
+type reportResultRequest struct {
+	Attempt  int    `json:"attempt"`
+	ExitCode *int   `json:"exit_code"`
+	Output   string `json:"output"`
+}
+
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	var req submitRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
@@ -122,7 +128,7 @@ func (s *server) handleWork(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.WorkerID == "" {
-		http.Error(w, "worker_id cannot be empty", http.StatusBadRequest)
+		http.Error(w, "required field empty: worker_id", http.StatusBadRequest)
 		return
 	}
 
@@ -151,6 +157,51 @@ func (s *server) handleWork(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(res)
 }
 
+func (s *server) handleReportResult(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+
+	if err != nil {
+		http.Error(w, "invalid path param: id", http.StatusBadRequest)
+		return
+	}
+
+	var req reportResultRequest
+	err = json.NewDecoder(r.Body).Decode(&req)
+
+	if err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	if req.Attempt < 1 {
+		http.Error(w, "missing or wrong field: attempt", http.StatusBadRequest)
+		return
+	}
+
+	if req.ExitCode == nil {
+		http.Error(w, "missing required field: exit_code", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	err = s.store.Finish(id, req.Attempt, *req.ExitCode, req.Output)
+	s.mu.Unlock()
+
+	if errors.Is(err, job.ErrJobNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	} else if errors.Is(err, job.ErrJobOldAttempt) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	} else if err != nil {
+		http.Error(w, "server error", http.StatusInternalServerError)
+		log.Println(err)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+}
+
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "ok")
 }
@@ -161,11 +212,14 @@ func main() {
 		nextID: 1,
 		mu:     sync.Mutex{},
 	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth)
 	mux.HandleFunc("POST /jobs", srv.handleSubmit)
 	mux.HandleFunc("GET /jobs/{id}", srv.handleGetJob)
 	mux.HandleFunc("POST /work", srv.handleWork)
+	mux.HandleFunc("POST /jobs/{id}/result", srv.handleReportResult)
+
 	err := http.ListenAndServe("localhost:8080", mux)
 	log.Fatal(err)
 }

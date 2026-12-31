@@ -225,3 +225,64 @@ func TestWorkManyWorkersAtOnce(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+func report(srv *server, id, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/jobs/"+id+"/result", strings.NewReader(body))
+	r.SetPathValue("id", id)
+	srv.handleReportResult(w, r)
+	return w
+}
+
+func TestReportResultStatuses(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+	submit(srv, `{"request_id":"abc","command":"echo"}`)
+	askForWork(srv, `{"worker_id":"w1"}`)
+
+	steps := []struct {
+		name string
+		id   string
+		body string
+		want int
+	}{
+		{"missing exit code", "1", `{"attempt":1,"output":"it crashed"}`, http.StatusBadRequest},
+		{"missing attempt", "1", `{"exit_code":0}`, http.StatusBadRequest},
+		{"broken JSON", "1", `{broken`, http.StatusBadRequest},
+		{"ID is not a number", "abc", `{"attempt":1,"exit_code":0}`, http.StatusBadRequest},
+		{"unknown job", "99", `{"attempt":1,"exit_code":0}`, http.StatusNotFound},
+		{"wrong attempt", "1", `{"attempt":2,"exit_code":0}`, http.StatusConflict},
+		{"good result", "1", `{"attempt":1,"exit_code":0,"output":"hello"}`, http.StatusOK},
+		{"same result again", "1", `{"attempt":1,"exit_code":0,"output":"hello"}`, http.StatusOK},
+	}
+
+	for _, step := range steps {
+		if w := report(srv, step.id, step.body); w.Code != step.want {
+			t.Errorf("%s: status = %d, want %d", step.name, w.Code, step.want)
+		}
+	}
+
+	want := `{"id":1,"state":"succeeded","attempt":1,"exit_code":0,"output":"hello"}`
+	if got := strings.TrimSpace(getJob(srv, "1").Body.String()); got != want {
+		t.Errorf("job after the result = %s, want %s", got, want)
+	}
+}
+
+func TestReportResultFromOldWorker(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+	submit(srv, `{"request_id":"abc","command":"echo"}`)
+	askForWork(srv, `{"worker_id":"w1"}`)
+
+	if err := srv.store.Expire(1, 1); err != nil {
+		t.Fatalf("Expire returned error: %v", err)
+	}
+
+	askForWork(srv, `{"worker_id":"w2"}`)
+
+	if w := report(srv, "1", `{"attempt":1,"exit_code":0,"output":"late"}`); w.Code != http.StatusConflict {
+		t.Errorf("late result status = %d, want %d", w.Code, http.StatusConflict)
+	}
+
+	if w := report(srv, "1", `{"attempt":2,"exit_code":0,"output":"hello"}`); w.Code != http.StatusOK {
+		t.Errorf("current result status = %d, want %d", w.Code, http.StatusOK)
+	}
+}
