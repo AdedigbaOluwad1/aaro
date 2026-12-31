@@ -145,3 +145,83 @@ func TestGetJobWhileSubmitting(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func askForWork(srv *server, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	srv.handleWork(w, httptest.NewRequest("POST", "/work", strings.NewReader(body)))
+	return w
+}
+
+func TestWorkHandsOutJob(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+	submit(srv, `{"request_id":"abc","command":"echo","args":["hello"]}`)
+
+	w := askForWork(srv, `{"worker_id":"w1"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+
+	want := `{"id":1,"attempt":1,"command":"echo","args":["hello"],"timeout_seconds":60}`
+	if got := strings.TrimSpace(w.Body.String()); got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+}
+
+func TestWorkWithNothingToDo(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+
+	w := askForWork(srv, `{"worker_id":"w1"}`)
+	if w.Code != http.StatusNoContent {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusNoContent)
+	}
+
+	if w.Body.Len() != 0 {
+		t.Errorf("body = %q, want it empty", w.Body.String())
+	}
+}
+
+func TestWorkWithoutWorkerIDTakesNoJob(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+	submit(srv, `{"request_id":"abc","command":"echo"}`)
+
+	if w := askForWork(srv, `{}`); w.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+
+	if w := askForWork(srv, `{"worker_id":"w1"}`); w.Code != http.StatusOK {
+		t.Errorf("the job was gone after a refused request: status = %d, want %d", w.Code, http.StatusOK)
+	}
+}
+
+func TestWorkManyWorkersAtOnce(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+	const workers = 50
+	for i := range workers {
+		submit(srv, fmt.Sprintf(`{"request_id":"r%d","command":"echo"}`, i))
+	}
+
+	ids := make([]int, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := askForWork(srv, fmt.Sprintf(`{"worker_id":"w%d"}`, i))
+			var resp workResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Errorf("worker %d got an unreadable answer: %v", i, err)
+				return
+			}
+			ids[i] = resp.ID
+		}()
+	}
+	wg.Wait()
+
+	seen := make(map[int]bool)
+	for i, id := range ids {
+		if seen[id] {
+			t.Errorf("worker %d got job %d, which another worker already has", i, id)
+		}
+		seen[id] = true
+	}
+}

@@ -37,6 +37,18 @@ type jobResponse struct {
 	Output   string `json:"output"`
 }
 
+type workRequest struct {
+	WorkerID string `json:"worker_id"`
+}
+
+type workResponse struct {
+	ID             int      `json:"id"`
+	Attempt        int      `json:"attempt"`
+	Command        string   `json:"command"`
+	Args           []string `json:"args"`
+	TimeoutSeconds int      `json:"timeout_seconds"`
+}
+
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	var req submitRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
@@ -88,7 +100,7 @@ func (s *server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respJob := jobResponse{
+	res := jobResponse{
 		ID:       j.ID,
 		State:    j.State.String(),
 		Attempt:  j.Attempt,
@@ -97,7 +109,46 @@ func (s *server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(respJob)
+	json.NewEncoder(w).Encode(res)
+}
+
+func (s *server) handleWork(w http.ResponseWriter, r *http.Request) {
+	var req workRequest
+	err := json.NewDecoder(r.Body).Decode(&req)
+
+	if err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	if req.WorkerID == "" {
+		http.Error(w, "worker_id cannot be empty", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	j, err := s.store.Assign(req.WorkerID)
+	s.mu.Unlock()
+
+	if errors.Is(err, job.ErrNoPendingJobs) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	} else if err != nil {
+		log.Println(err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	res := workResponse{
+		ID:             j.ID,
+		Attempt:        j.Attempt,
+		Command:        j.Command,
+		Args:           j.Args,
+		TimeoutSeconds: int(j.Timeout.Seconds()),
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(res)
 }
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +165,7 @@ func main() {
 	mux.HandleFunc("GET /health", handleHealth)
 	mux.HandleFunc("POST /jobs", srv.handleSubmit)
 	mux.HandleFunc("GET /jobs/{id}", srv.handleGetJob)
+	mux.HandleFunc("POST /work", srv.handleWork)
 	err := http.ListenAndServe("localhost:8080", mux)
 	log.Fatal(err)
 }
