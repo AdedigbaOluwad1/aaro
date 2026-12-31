@@ -2,6 +2,7 @@ package job
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -175,5 +176,32 @@ func TestFinishWithoutAttempt(t *testing.T) {
 
 	if err := s.Finish(1, 0, 0, ""); !errors.Is(err, ErrJobOldAttempt) {
 		t.Errorf("Finish with attempt 0 returned %v, want %v", err, ErrJobOldAttempt)
+	}
+}
+
+func TestSameEntriesGiveSameStore(t *testing.T) {
+	apply := func() *Store {
+		s := NewStore()
+		s.Submit(1, "a", "echo", []string{"one"}, time.Second, 2)
+		s.Submit(2, "b", "echo", []string{"two"}, time.Second, 1)
+		s.Submit(3, "c", "echo", []string{"three"}, time.Second, 3)
+		s.Submit(4, "a", "echo", []string{"one"}, time.Second, 2)
+		s.Assign("w1")
+		s.Assign("w2")
+		s.Finish(1, 1, 1, "boom")
+		s.Expire(2, 1)
+		s.Assign("w3")
+		s.Finish(3, 1, 0, "three")
+		s.Finish(2, 1, 0, "late")
+		s.Assign("w1")
+		return s
+	}
+
+	want := apply()
+
+	for i := 0; i < 100; i++ {
+		if got := apply(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("run %d gave a different store:\ngot  %+v\nwant %+v", i, got, want)
+		}
 	}
 }
