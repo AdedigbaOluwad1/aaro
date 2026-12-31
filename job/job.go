@@ -1,6 +1,8 @@
 package job
 
-import "time"
+import (
+	"time"
+)
 
 type State int
 
@@ -23,4 +25,18 @@ type Job struct {
 	WorkerID    string
 	ExitCode    int
 	Output      string
+}
+
+type Store struct {
+	jobs       map[int]Job
+	queue      []int
+	requestIDS map[string]int
+}
+
+func New() *Store {
+	return &Store{
+		jobs:       make(map[int]Job),
+		queue:      nil,
+		requestIDS: make(map[string]int),
+	}
 }
