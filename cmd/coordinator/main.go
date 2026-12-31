@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/adedigbaoluwad1/aaro/job"
@@ -23,12 +22,11 @@ type submitRequest struct {
 }
 
 type submitResponse struct {
-	ID string `json:"id"`
+	ID int `json:"id"`
 }
 
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	var req submitRequest
-	var resp submitResponse
 	err := json.NewDecoder(r.Body).Decode(&req)
 
 	if err != nil {
@@ -49,7 +47,7 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	newJobID := s.store.Submit(s.nextID, req.RequestID, req.Command, req.Args, 60*time.Second, 3)
 	s.nextID++
 
-	resp = submitResponse{strconv.Itoa(newJobID)}
+	resp := submitResponse{newJobID}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -61,8 +59,8 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	srv := &server{
-		job.NewStore(),
-		1,
+		store:  job.NewStore(),
+		nextID: 1,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth)
