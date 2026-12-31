@@ -88,31 +88,62 @@ func TestAssignFirstJob(t *testing.T) {
 	}
 }
 
-func TestFinishTestOldAttempt(t *testing.T) {
+func TestFinishOldAttempt(t *testing.T) {
 	s := NewStore()
 	s.Submit(1, "abc", "npm", []string{}, 2*time.Second, 2)
 	s.Assign("w1")
-	s.Finish(1, 1, 1, "boom")
-
-	if out := s.jobs[1].Output; out != "boom" {
-		t.Errorf("job output after a failed attempt = %q, want %q", out, "boom")
-	}
-
+	s.Expire(1, 1)
 	s.Assign("w2")
-	err := s.Finish(1, 1, 0, "")
 
-	if !errors.Is(err, ErrJobOldAttempt) {
-		t.Errorf("Finish(): wrong type of returned. expected ErrJobOldAttempt")
+	if err := s.Finish(1, 1, 0, ""); !errors.Is(err, ErrJobOldAttempt) {
+		t.Errorf("Finish for an old attempt returned %v, want %v", err, ErrJobOldAttempt)
 	}
 
 	job := s.jobs[1]
 
-	if st := job.State; st != Running {
-		t.Errorf("wrong job state. expected %d, got %d", Running, st)
+	if job.State != Running {
+		t.Errorf("job state = %d, want %d", job.State, Running)
 	}
 
-	if a := job.Attempt; a != 2 {
-		t.Errorf("wrong job attempt. expected %d, got %d", 2, a)
+	if job.Attempt != 2 {
+		t.Errorf("job attempt = %d, want %d", job.Attempt, 2)
+	}
+}
+
+func TestFinishRepeatedResult(t *testing.T) {
+	s := NewStore()
+	s.Submit(1, "abc", "npm", []string{}, 2*time.Second, 2)
+	s.Assign("w1")
+
+	if err := s.Finish(1, 1, 1, "boom"); err != nil {
+		t.Fatalf("first Finish returned error: %v", err)
+	}
+
+	if err := s.Finish(1, 1, 1, "boom"); err != nil {
+		t.Errorf("repeated Finish returned error: %v", err)
+	}
+
+	if out := s.jobs[1].Output; out != "boom" {
+		t.Errorf("job output = %q, want %q", out, "boom")
+	}
+
+	if l := len(s.queue); l != 1 {
+		t.Errorf("queue length = %d, want %d", l, 1)
+	}
+}
+
+func TestFinishAfterLastAttemptExpired(t *testing.T) {
+	s := NewStore()
+	s.Submit(1, "abc", "npm", []string{}, 2*time.Second, 1)
+	s.Assign("w1")
+	s.Expire(1, 1)
+
+	if err := s.Finish(1, 1, 0, ""); !errors.Is(err, ErrJobOldAttempt) {
+		t.Errorf("Finish after the last attempt expired returned %v, want %v", err, ErrJobOldAttempt)
+	}
+
+	if st := s.jobs[1].State; st != Failed {
+		t.Errorf("job state = %d, want %d", st, Failed)
 	}
 }
 
@@ -135,5 +166,14 @@ func TestExpireRefusesLateResult(t *testing.T) {
 
 	if err := s.Finish(1, 1, 0, ""); !errors.Is(err, ErrJobOldAttempt) {
 		t.Errorf("late Finish returned %v, want %v", err, ErrJobOldAttempt)
+	}
+}
+
+func TestFinishWithoutAttempt(t *testing.T) {
+	s := NewStore()
+	s.Submit(1, "abc", "npm", []string{}, 2*time.Second, 2)
+
+	if err := s.Finish(1, 0, 0, ""); !errors.Is(err, ErrJobOldAttempt) {
+		t.Errorf("Finish with attempt 0 returned %v, want %v", err, ErrJobOldAttempt)
 	}
 }

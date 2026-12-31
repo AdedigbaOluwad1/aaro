@@ -21,17 +21,18 @@ const (
 )
 
 type Job struct {
-	RequestID   string
-	Command     string
-	Args        []string
-	Timeout     time.Duration
-	MaxAttempts int
-	ID          int
-	State       State
-	Attempt     int
-	WorkerID    string
-	ExitCode    int
-	Output      string
+	RequestID       string
+	Command         string
+	Args            []string
+	Timeout         time.Duration
+	MaxAttempts     int
+	ID              int
+	State           State
+	Attempt         int
+	FinishedAttempt int
+	WorkerID        string
+	ExitCode        int
+	Output          string
 }
 
 type Store struct {
@@ -99,12 +100,17 @@ func (s *Store) Finish(jobID, attemptNo, exitCode int, output string) error {
 		return ErrJobNotFound
 	}
 
+	if attemptNo == job.FinishedAttempt && job.FinishedAttempt > 0 {
+		return nil
+	}
+
 	if job.State != Running || job.Attempt != attemptNo {
 		return ErrJobOldAttempt
 	}
 
 	job.Output = output
 	job.ExitCode = exitCode
+	job.FinishedAttempt = attemptNo
 
 	if job.ExitCode == 0 {
 		job.State = Succeeded
