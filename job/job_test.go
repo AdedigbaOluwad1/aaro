@@ -40,7 +40,7 @@ func TestSubmitNewJob(t *testing.T) {
 
 func TestSubmitRepeatedRequest(t *testing.T) {
 	s := NewStore()
-	s.Submit(1, "abc", "npm run dev", []string{}, 2*time.Second, 2)
+	s.Submit(1, "abc", "npm", []string{}, 2*time.Second, 2)
 	repeatedJobID := s.Submit(2, "abc", "npm", []string{}, 2*time.Second, 2)
 
 	if repeatedJobID != 1 {
@@ -54,5 +54,35 @@ func TestSubmitRepeatedRequest(t *testing.T) {
 	if l := len(s.queue); l != 1 {
 		t.Errorf("expected length of queue %d, got %d", 1, l)
 	}
+}
 
+func TestAssignFirstJob(t *testing.T) {
+	s := NewStore()
+	s.Submit(1, "abc", "npm", []string{}, 2*time.Second, 2)
+	s.Submit(2, "xyz", "npm", []string{}, 2*time.Second, 2)
+	assignedJob, err := s.Assign("w1")
+
+	if err != nil {
+		t.Fatalf("Assign() failed %q", err.Error())
+	}
+
+	if id := assignedJob.ID; id != 1 {
+		t.Errorf("Assign(): wrong assigned job ID. expected %d, got %d", 1, id)
+	}
+
+	assignedJob = s.jobs[1]
+
+	if st := assignedJob.State; st != Running {
+		t.Errorf("Assign(): wrong assigned job State. expected %d, got %d", Running, st)
+	}
+
+	if w := assignedJob.WorkerID; w != "w1" {
+		t.Errorf("Assign(): wrong assigned job worker. expected %q, got %q", "w1", w)
+	}
+
+	q := s.queue
+
+	if l := len(q); l != 1 {
+		t.Fatalf("wrong store queue length. expected %d, got %d", 1, l)
+	}
 }

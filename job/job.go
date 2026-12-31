@@ -1,6 +1,7 @@
 package job
 
 import (
+	"errors"
 	"time"
 )
 
@@ -61,4 +62,26 @@ func (s *Store) Submit(jobID int, requestID, command string, args []string, time
 	s.requestIDs[newJob.RequestID] = newJob.ID
 
 	return newJob.ID
+}
+
+func (s *Store) Assign(workerID string) (Job, error) {
+	if len(s.queue) == 0 {
+		return Job{}, errors.New("no pending jobs in the store")
+	}
+
+	jobID := s.queue[0]
+	s.queue = s.queue[1:]
+
+	job, ok := s.jobs[jobID]
+
+	if !ok {
+		return Job{}, errors.New("job not found in the store")
+	}
+
+	job.State = Running
+	job.Attempt++
+	job.WorkerID = workerID
+	s.jobs[jobID] = job
+
+	return job, nil
 }
