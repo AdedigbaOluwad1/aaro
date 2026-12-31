@@ -20,6 +20,21 @@ const (
 	Failed
 )
 
+func (s State) String() string {
+	switch s {
+	case Pending:
+		return "pending"
+	case Running:
+		return "running"
+	case Succeeded:
+		return "succeeded"
+	case Failed:
+		return "failed"
+	default:
+		return "unknown"
+	}
+}
+
 type Job struct {
 	RequestID       string
 	Command         string
@@ -152,4 +167,14 @@ func (s *Store) retryOrFail(jobID, attemptNo int) {
 		job.State = Failed
 		s.jobs[jobID] = job
 	}
+}
+
+func (s *Store) Get(jobID int) (Job, error) {
+	job, ok := s.jobs[jobID]
+
+	if !ok {
+		return Job{}, ErrJobNotFound
+	}
+
+	return job, nil
 }

@@ -92,3 +92,56 @@ func TestSubmitManyAtOnce(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+func getJob(srv *server, id string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/jobs/"+id, nil)
+	r.SetPathValue("id", id)
+	srv.handleGetJob(w, r)
+	return w
+}
+
+func TestGetJob(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+	submit(srv, `{"request_id":"abc","command":"echo"}`)
+
+	w := getJob(srv, "1")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+
+	want := `{"id":1,"state":"pending","attempt":0,"exit_code":0,"output":""}`
+	if got := strings.TrimSpace(w.Body.String()); got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+}
+
+func TestGetJobRefusesBadIDs(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+
+	if w := getJob(srv, "99"); w.Code != http.StatusNotFound {
+		t.Errorf("unknown job status = %d, want %d", w.Code, http.StatusNotFound)
+	}
+
+	if w := getJob(srv, "abc"); w.Code != http.StatusBadRequest {
+		t.Errorf("non-number job status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+}
+
+func TestGetJobWhileSubmitting(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+
+	var wg sync.WaitGroup
+	for i := range 100 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			submit(srv, fmt.Sprintf(`{"request_id":"r%d","command":"echo"}`, i))
+		}()
+		go func() {
+			defer wg.Done()
+			getJob(srv, "1")
+		}()
+	}
+	wg.Wait()
+}

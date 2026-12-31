@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -25,6 +27,14 @@ type submitRequest struct {
 
 type submitResponse struct {
 	ID int `json:"id"`
+}
+
+type jobResponse struct {
+	ID       int    `json:"id"`
+	State    string `json:"state"`
+	Attempt  int    `json:"attempt"`
+	ExitCode int    `json:"exit_code"`
+	Output   string `json:"output"`
 }
 
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +67,39 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+func (s *server) handleGetJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+
+	if err != nil {
+		http.Error(w, "invalid job id. job id must be a number", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	j, err := s.store.Get(id)
+	s.mu.Unlock()
+
+	if errors.Is(err, job.ErrJobNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	} else if err != nil {
+		http.Error(w, "server error", http.StatusInternalServerError)
+		log.Println(err)
+		return
+	}
+
+	respJob := jobResponse{
+		ID:       j.ID,
+		State:    j.State.String(),
+		Attempt:  j.Attempt,
+		ExitCode: j.ExitCode,
+		Output:   j.Output,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(respJob)
+}
+
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "ok")
 }
@@ -70,6 +113,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth)
 	mux.HandleFunc("POST /jobs", srv.handleSubmit)
+	mux.HandleFunc("GET /jobs/{id}", srv.handleGetJob)
 	err := http.ListenAndServe("localhost:8080", mux)
 	log.Fatal(err)
 }
