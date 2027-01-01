@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/adedigbaoluwad1/aaro/api"
 	"github.com/adedigbaoluwad1/aaro/job"
@@ -285,5 +286,44 @@ func TestReportResultFromOldWorker(t *testing.T) {
 
 	if w := report(srv, "1", `{"attempt":2,"exit_code":0,"output":"hello"}`); w.Code != http.StatusOK {
 		t.Errorf("current result status = %d, want %d", w.Code, http.StatusOK)
+	}
+}
+
+func TestSubmitTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want time.Duration
+	}{
+		{"chosen by the client", `{"request_id":"a","command":"echo","timeout_seconds":2}`, 2 * time.Second},
+		{"not sent", `{"request_id":"a","command":"echo"}`, 60 * time.Second},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := &server{store: job.NewStore(), nextID: 1}
+			submit(srv, tt.body)
+
+			got, err := srv.store.Get(1)
+			if err != nil {
+				t.Fatalf("Get returned error: %v", err)
+			}
+
+			if got.Timeout != tt.want {
+				t.Errorf("timeout = %v, want %v", got.Timeout, tt.want)
+			}
+		})
+	}
+}
+
+func TestSubmitNegativeTimeoutCreatesNoJob(t *testing.T) {
+	srv := &server{store: job.NewStore(), nextID: 1}
+
+	if w := submit(srv, `{"request_id":"a","command":"echo","timeout_seconds":-5}`); w.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+
+	if _, err := srv.store.Get(1); err == nil {
+		t.Errorf("a refused request created a job")
 	}
 }

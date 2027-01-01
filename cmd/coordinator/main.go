@@ -21,9 +21,10 @@ type server struct {
 }
 
 type submitRequest struct {
-	RequestID string   `json:"request_id"`
-	Command   string   `json:"command"`
-	Args      []string `json:"args"`
+	RequestID      string   `json:"request_id"`
+	Command        string   `json:"command"`
+	Args           []string `json:"args"`
+	TimeoutSeconds int      `json:"timeout_seconds"`
 }
 
 type submitResponse struct {
@@ -57,8 +58,17 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.TimeoutSeconds == 0 {
+		req.TimeoutSeconds = 60
+	}
+
+	if req.TimeoutSeconds < 0 {
+		http.Error(w, "timeout_seconds cannot be negative", http.StatusBadRequest)
+		return
+	}
+
 	s.mu.Lock()
-	newJobID := s.store.Submit(s.nextID, req.RequestID, req.Command, req.Args, 60*time.Second, 3)
+	newJobID := s.store.Submit(s.nextID, req.RequestID, req.Command, req.Args, time.Duration(req.TimeoutSeconds)*time.Second, 3)
 	s.nextID++
 	s.mu.Unlock()
 
