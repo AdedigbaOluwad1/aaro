@@ -1,0 +1,10 @@
+$kind: http-request
+description: ""
+url: http://localhost:8080/work
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"worker_id":"w1"}'
+order: 4000

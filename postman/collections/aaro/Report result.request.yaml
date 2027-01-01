@@ -1,0 +1,10 @@
+$kind: http-request
+description: ""
+url: http://localhost:8080/jobs/1/result
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"attempt":1,"exit_code":0,"output":"hello"}'
+order: 5000
