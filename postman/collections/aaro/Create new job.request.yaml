@@ -1,8 +1,10 @@
 $kind: http-request
 description: ""
-url: localhost:8080/jobs
+url: http://localhost:8080/jobs
 method: POST
+headers:
+  Content-Type: application/json
 body:
   type: json
-  content: '{"request_id":"a","command":"echo","args":["hello"]}'
+  content: '{"request_id":"a","command":"sleep","args":["40"],"timeout_seconds":60}'
 order: 2000

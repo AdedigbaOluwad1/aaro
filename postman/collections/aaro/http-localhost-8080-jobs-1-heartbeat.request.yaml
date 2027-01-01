@@ -1,0 +1,11 @@
+$kind: http-request
+name: http://localhost:8080/jobs/1/heartbeat
+description: ""
+url: http://localhost:8080/jobs/1/heartbeat
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"attempt":1}'
+order: 6000
