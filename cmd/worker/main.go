@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -68,8 +69,8 @@ func reportResult(job api.WorkResponse, exitCode int, output string) error {
 	return nil
 }
 
-func askForWork() (api.WorkResponse, bool, error) {
-	body, err := json.Marshal(api.WorkRequest{WorkerID: "w1"})
+func askForWork(id string) (api.WorkResponse, bool, error) {
+	body, err := json.Marshal(api.WorkRequest{WorkerID: id})
 
 	if err != nil {
 		return api.WorkResponse{}, false, err
@@ -126,14 +127,12 @@ func sendHeartbeat(j api.WorkResponse) (bool, error) {
 }
 
 func keepAlive(j api.WorkResponse, quit <-chan bool, cancel context.CancelFunc, lastSuccess time.Time) {
-	sentAt := lastSuccess
-
 	for {
 		select {
 		case <-quit:
 			return
 		case <-time.After(5 * time.Second):
-			sentAt = time.Now()
+			sentAt := time.Now()
 			isConflict, err := sendHeartbeat(j)
 
 			if err != nil {
@@ -153,9 +152,18 @@ func keepAlive(j api.WorkResponse, quit <-chan bool, cancel context.CancelFunc, 
 }
 
 func main() {
+	workerID := flag.String("id", "", "the worker's id")
+	flag.Parse()
+
+	if *workerID == "" {
+		log.Fatal("missing required flag: -id")
+	}
+
+	log.SetPrefix(fmt.Sprintf("[Worker %s]: ", *workerID))
+
 	for {
 		lastSuccessfulHeartbeat := time.Now()
-		job, found, err := askForWork()
+		job, found, err := askForWork(*workerID)
 
 		if err != nil {
 			log.Println(err)
