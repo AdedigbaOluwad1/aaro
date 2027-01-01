@@ -14,7 +14,7 @@ import (
 	"github.com/adedigbaoluwad1/aaro/job"
 )
 
-const leaseTime = 15
+const leaseTime = 15 * time.Second
 
 type lease struct {
 	attemptNo int
@@ -169,7 +169,7 @@ func (s *server) handleWork(w http.ResponseWriter, r *http.Request) {
 	j, err := s.store.Assign(req.WorkerID)
 
 	if err == nil {
-		s.leases[j.ID] = lease{j.Attempt, time.Now().Add(leaseTime * time.Second)}
+		s.leases[j.ID] = lease{j.Attempt, time.Now().Add(leaseTime)}
 	}
 	s.mu.Unlock()
 
@@ -269,7 +269,7 @@ func (s *server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	l, ok := s.leases[id]
 
 	if ok && l.attemptNo == req.Attempt && !time.Now().After(l.expiresAt) {
-		s.leases[id] = lease{l.attemptNo, time.Now().Add(leaseTime * time.Second)}
+		s.leases[id] = lease{l.attemptNo, time.Now().Add(leaseTime)}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
