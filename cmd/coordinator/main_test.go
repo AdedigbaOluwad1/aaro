@@ -22,7 +22,7 @@ func submit(srv *server, body string) *httptest.ResponseRecorder {
 }
 
 func TestSubmitRepeatedRequestGivesSameID(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	body := `{"request_id":"abc","command":"echo","args":["hello"]}`
 
 	first := submit(srv, body)
@@ -38,7 +38,7 @@ func TestSubmitRepeatedRequestGivesSameID(t *testing.T) {
 }
 
 func TestSubmitRefusedRequestCreatesNoJob(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 
 	for _, body := range []string{`{}`, `{"request_id":"q"}`, `{"command":"echo"}`, `{broken`} {
 		if w := submit(srv, body); w.Code != http.StatusBadRequest {
@@ -52,7 +52,7 @@ func TestSubmitRefusedRequestCreatesNoJob(t *testing.T) {
 }
 
 func TestSubmitKeepsArgs(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	submit(srv, `{"request_id":"abc","command":"echo","args":["hello"]}`)
 
 	got, err := srv.store.Assign("w1")
@@ -66,7 +66,7 @@ func TestSubmitKeepsArgs(t *testing.T) {
 }
 
 func TestSubmitManyAtOnce(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	const clients = 100
 	ids := make([]int, clients)
 
@@ -104,7 +104,7 @@ func getJob(srv *server, id string) *httptest.ResponseRecorder {
 }
 
 func TestGetJob(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	submit(srv, `{"request_id":"abc","command":"echo"}`)
 
 	w := getJob(srv, "1")
@@ -119,7 +119,7 @@ func TestGetJob(t *testing.T) {
 }
 
 func TestGetJobRefusesBadIDs(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 
 	if w := getJob(srv, "99"); w.Code != http.StatusNotFound {
 		t.Errorf("unknown job status = %d, want %d", w.Code, http.StatusNotFound)
@@ -131,7 +131,7 @@ func TestGetJobRefusesBadIDs(t *testing.T) {
 }
 
 func TestGetJobWhileSubmitting(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 
 	var wg sync.WaitGroup
 	for i := range 100 {
@@ -155,7 +155,7 @@ func askForWork(srv *server, body string) *httptest.ResponseRecorder {
 }
 
 func TestWorkHandsOutJob(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	submit(srv, `{"request_id":"abc","command":"echo","args":["hello"]}`)
 
 	w := askForWork(srv, `{"worker_id":"w1"}`)
@@ -170,7 +170,7 @@ func TestWorkHandsOutJob(t *testing.T) {
 }
 
 func TestWorkWithNothingToDo(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 
 	w := askForWork(srv, `{"worker_id":"w1"}`)
 	if w.Code != http.StatusNoContent {
@@ -183,7 +183,7 @@ func TestWorkWithNothingToDo(t *testing.T) {
 }
 
 func TestWorkWithoutWorkerIDTakesNoJob(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	submit(srv, `{"request_id":"abc","command":"echo"}`)
 
 	if w := askForWork(srv, `{}`); w.Code != http.StatusBadRequest {
@@ -196,7 +196,7 @@ func TestWorkWithoutWorkerIDTakesNoJob(t *testing.T) {
 }
 
 func TestWorkManyWorkersAtOnce(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	const workers = 50
 	for i := range workers {
 		submit(srv, fmt.Sprintf(`{"request_id":"r%d","command":"echo"}`, i))
@@ -237,7 +237,7 @@ func report(srv *server, id, body string) *httptest.ResponseRecorder {
 }
 
 func TestReportResultStatuses(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	submit(srv, `{"request_id":"abc","command":"echo"}`)
 	askForWork(srv, `{"worker_id":"w1"}`)
 
@@ -270,7 +270,7 @@ func TestReportResultStatuses(t *testing.T) {
 }
 
 func TestReportResultFromOldWorker(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 	submit(srv, `{"request_id":"abc","command":"echo"}`)
 	askForWork(srv, `{"worker_id":"w1"}`)
 
@@ -301,7 +301,7 @@ func TestSubmitTimeout(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv := &server{store: job.NewStore(), nextID: 1}
+			srv := newServer()
 			submit(srv, tt.body)
 
 			got, err := srv.store.Get(1)
@@ -317,7 +317,7 @@ func TestSubmitTimeout(t *testing.T) {
 }
 
 func TestSubmitNegativeTimeoutCreatesNoJob(t *testing.T) {
-	srv := &server{store: job.NewStore(), nextID: 1}
+	srv := newServer()
 
 	if w := submit(srv, `{"request_id":"a","command":"echo","timeout_seconds":-5}`); w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
@@ -326,4 +326,90 @@ func TestSubmitNegativeTimeoutCreatesNoJob(t *testing.T) {
 	if _, err := srv.store.Get(1); err == nil {
 		t.Errorf("a refused request created a job")
 	}
+}
+
+func TestNoLeaseWithoutAJob(t *testing.T) {
+	srv := newServer()
+	askForWork(srv, `{"worker_id":"w1"}`)
+
+	if l := len(srv.leases); l != 0 {
+		t.Errorf("leases after an empty queue = %d, want %d", l, 0)
+	}
+}
+
+func TestLeaseRemovedWhenJobFinishes(t *testing.T) {
+	srv := newServer()
+	submit(srv, `{"request_id":"abc","command":"echo"}`)
+	askForWork(srv, `{"worker_id":"w1"}`)
+
+	if got := srv.leases[1].attemptNo; got != 1 {
+		t.Fatalf("lease attempt = %d, want %d", got, 1)
+	}
+
+	report(srv, "1", `{"attempt":1,"exit_code":0}`)
+
+	if l := len(srv.leases); l != 0 {
+		t.Errorf("leases after the job finished = %d, want %d", l, 0)
+	}
+}
+
+func TestLeaseSurvivesRepeatedOldResult(t *testing.T) {
+	srv := newServer()
+	submit(srv, `{"request_id":"abc","command":"echo"}`)
+	askForWork(srv, `{"worker_id":"a"}`)
+	report(srv, "1", `{"attempt":1,"exit_code":1}`)
+	askForWork(srv, `{"worker_id":"b"}`)
+
+	if w := report(srv, "1", `{"attempt":1,"exit_code":1}`); w.Code != http.StatusOK {
+		t.Errorf("repeated result status = %d, want %d", w.Code, http.StatusOK)
+	}
+
+	if got := srv.leases[1].attemptNo; got != 2 {
+		t.Errorf("lease attempt after the repeat = %d, want %d", got, 2)
+	}
+}
+
+func TestExpireLeases(t *testing.T) {
+	srv := newServer()
+	submit(srv, `{"request_id":"abc","command":"echo"}`)
+	askForWork(srv, `{"worker_id":"w1"}`)
+
+	srv.expireLeases(time.Now().Add(10 * time.Second))
+
+	if j, _ := srv.store.Get(1); j.State != job.Running {
+		t.Errorf("state after 10 seconds = %v, want %v", j.State, job.Running)
+	}
+
+	srv.expireLeases(time.Now().Add(16 * time.Second))
+
+	if j, _ := srv.store.Get(1); j.State != job.Pending {
+		t.Errorf("state after 16 seconds = %v, want %v", j.State, job.Pending)
+	}
+
+	if l := len(srv.leases); l != 0 {
+		t.Errorf("leases after expiry = %d, want %d", l, 0)
+	}
+
+	if w := report(srv, "1", `{"attempt":1,"exit_code":0}`); w.Code != http.StatusConflict {
+		t.Errorf("late result status = %d, want %d", w.Code, http.StatusConflict)
+	}
+}
+
+func TestExpireLeasesWhileServing(t *testing.T) {
+	srv := newServer()
+
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			submit(srv, fmt.Sprintf(`{"request_id":"r%d","command":"echo"}`, i))
+			askForWork(srv, `{"worker_id":"w1"}`)
+		}()
+		go func() {
+			defer wg.Done()
+			srv.expireLeases(time.Now().Add(16 * time.Second))
+		}()
+	}
+	wg.Wait()
 }

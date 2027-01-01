@@ -14,10 +14,16 @@ import (
 	"github.com/adedigbaoluwad1/aaro/job"
 )
 
+type lease struct {
+	attemptNo int
+	expiresAt time.Time
+}
+
 type server struct {
 	store  *job.Store
 	nextID int
 	mu     sync.Mutex
+	leases map[int]lease
 }
 
 type submitRequest struct {
@@ -37,6 +43,38 @@ type jobResponse struct {
 	Attempt  int    `json:"attempt"`
 	ExitCode int    `json:"exit_code"`
 	Output   string `json:"output"`
+}
+
+func newServer() *server {
+	return &server{
+		store:  job.NewStore(),
+		nextID: 1,
+		mu:     sync.Mutex{},
+		leases: make(map[int]lease),
+	}
+}
+
+func (s *server) expireLeases(t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i, l := range s.leases {
+		if t.After(l.expiresAt) {
+			err := s.store.Expire(i, l.attemptNo)
+			if err != nil {
+				log.Println(err)
+			}
+
+			delete(s.leases, i)
+		}
+	}
+}
+
+func (s *server) watchLeases() {
+	for {
+		time.Sleep(time.Second)
+		s.expireLeases(time.Now())
+	}
 }
 
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +165,10 @@ func (s *server) handleWork(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	j, err := s.store.Assign(req.WorkerID)
+
+	if err == nil {
+		s.leases[j.ID] = lease{j.Attempt, time.Now().Add(15 * time.Second)}
+	}
 	s.mu.Unlock()
 
 	if errors.Is(err, job.ErrNoPendingJobs) {
@@ -178,6 +220,10 @@ func (s *server) handleReportResult(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	err = s.store.Finish(id, req.Attempt, *req.ExitCode, req.Output)
+
+	if err == nil && req.Attempt == s.leases[id].attemptNo {
+		delete(s.leases, id)
+	}
 	s.mu.Unlock()
 
 	if errors.Is(err, job.ErrJobNotFound) {
@@ -200,11 +246,8 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	srv := &server{
-		store:  job.NewStore(),
-		nextID: 1,
-		mu:     sync.Mutex{},
-	}
+	srv := newServer()
+	go srv.watchLeases()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth)
