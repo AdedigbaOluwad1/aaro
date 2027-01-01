@@ -98,6 +98,42 @@ func askForWork() (api.WorkResponse, bool, error) {
 	return res, true, nil
 }
 
+func sendHeartbeat(j api.WorkResponse) error {
+	body, err := json.Marshal(api.HeartbeatRequest{Attempt: j.Attempt})
+
+	if err != nil {
+		return err
+	}
+
+	r, err := http.Post(fmt.Sprintf("%s/jobs/%d/heartbeat", coordinatorURL, j.ID), "application/json", bytes.NewReader(body))
+
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+
+	if r.StatusCode != http.StatusOK {
+		return fmt.Errorf("send heartbeat failed with status: %d for job %d", r.StatusCode, j.ID)
+	}
+
+	return nil
+}
+
+func keepAlive(j api.WorkResponse, quit <-chan bool) {
+	for {
+		select {
+		case <-quit:
+			return
+		case <-time.After(5 * time.Second):
+			err := sendHeartbeat(j)
+
+			if err != nil {
+				log.Println(err)
+			}
+		}
+	}
+}
+
 func main() {
 	for {
 		job, found, err := askForWork()
@@ -113,7 +149,11 @@ func main() {
 			continue
 		}
 
+		quit := make(chan bool)
+		go keepAlive(job, quit)
+
 		exitCode, output := runJob(job)
+		close(quit)
 		log.Printf("job ran and returned exit_code: %d, output: %q", exitCode, output)
 
 		err = reportResult(job, exitCode, output)
