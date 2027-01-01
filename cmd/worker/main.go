@@ -73,14 +73,14 @@ func askForWork() (api.WorkResponse, bool, error) {
 	}
 
 	if r.StatusCode != http.StatusOK {
-		return api.WorkResponse{}, false, fmt.Errorf("%d", r.StatusCode)
+		return api.WorkResponse{}, false, fmt.Errorf("asking for work: status %d", r.StatusCode)
 	}
 
 	var res api.WorkResponse
 	err = json.NewDecoder(r.Body).Decode(&res)
 
 	if err != nil {
-		return api.WorkResponse{}, false, fmt.Errorf("%w", err)
+		return api.WorkResponse{}, false, fmt.Errorf("reading the job: %w", err)
 	}
 
 	if res.Command == "" {
