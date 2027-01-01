@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestRunJobEndings(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
-			code, output := runJob(api.WorkResponse{Command: tt.command, Args: tt.args, TimeoutSeconds: 1})
+			code, output := runJob(context.Background(), api.WorkResponse{Command: tt.command, Args: tt.args, TimeoutSeconds: 1})
 
 			if code != tt.wantCode {
 				t.Errorf("exit code = %d, want %d", code, tt.wantCode)

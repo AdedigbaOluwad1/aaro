@@ -16,8 +16,12 @@ import (
 
 const coordinatorURL = "http://localhost:8080"
 
-func runJob(job api.WorkResponse) (int, string) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(job.TimeoutSeconds)*time.Second)
+func newClient(timeout int) *http.Client {
+	return &http.Client{Timeout: time.Duration(timeout) * time.Second}
+}
+
+func runJob(c context.Context, job api.WorkResponse) (int, string) {
+	ctx, cancel := context.WithTimeout(c, time.Duration(job.TimeoutSeconds)*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, job.Command, job.Args...)
@@ -29,6 +33,8 @@ func runJob(job api.WorkResponse) (int, string) {
 	switch {
 	case err == nil:
 		return 0, string(out)
+	case errors.Is(ctx.Err(), context.Canceled):
+		return -1, fmt.Sprintf("job %d was lost", job.ID)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return -1, fmt.Sprintf("%s\n timed out after %d secs", string(out), job.TimeoutSeconds)
 	case errors.As(err, &exitError):
@@ -47,7 +53,7 @@ func reportResult(job api.WorkResponse, exitCode int, output string) error {
 	}
 
 	url := fmt.Sprintf("%s/jobs/%d/result", coordinatorURL, job.ID)
-	res, err := http.Post(url, "application/json", bytes.NewReader(reqJson))
+	res, err := newClient(10).Post(url, "application/json", bytes.NewReader(reqJson))
 
 	if err != nil {
 		return err
@@ -69,7 +75,7 @@ func askForWork() (api.WorkResponse, bool, error) {
 		return api.WorkResponse{}, false, err
 	}
 
-	r, err := http.Post(coordinatorURL+"/work", "application/json", bytes.NewReader(body))
+	r, err := newClient(10).Post(coordinatorURL+"/work", "application/json", bytes.NewReader(body))
 
 	if err != nil {
 		return api.WorkResponse{}, false, err
@@ -92,43 +98,55 @@ func askForWork() (api.WorkResponse, bool, error) {
 	}
 
 	if res.Command == "" {
-		return api.WorkResponse{}, false, errors.New("empty command recieved")
+		return api.WorkResponse{}, false, errors.New("empty command received")
 	}
 
 	return res, true, nil
 }
 
-func sendHeartbeat(j api.WorkResponse) error {
+func sendHeartbeat(j api.WorkResponse) (bool, error) {
 	body, err := json.Marshal(api.HeartbeatRequest{Attempt: j.Attempt})
 
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	r, err := http.Post(fmt.Sprintf("%s/jobs/%d/heartbeat", coordinatorURL, j.ID), "application/json", bytes.NewReader(body))
+	r, err := newClient(3).Post(fmt.Sprintf("%s/jobs/%d/heartbeat", coordinatorURL, j.ID), "application/json", bytes.NewReader(body))
 
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer r.Body.Close()
 
 	if r.StatusCode != http.StatusOK {
-		return fmt.Errorf("send heartbeat failed with status: %d for job %d", r.StatusCode, j.ID)
+		return r.StatusCode == http.StatusConflict, fmt.Errorf("send heartbeat failed with status: %d for job %d", r.StatusCode, j.ID)
 	}
 
-	return nil
+	return false, nil
 }
 
-func keepAlive(j api.WorkResponse, quit <-chan bool) {
+func keepAlive(j api.WorkResponse, quit <-chan bool, cancel context.CancelFunc, l time.Time) {
+	lastSuccessfulHeartbeat := l
+
 	for {
 		select {
 		case <-quit:
 			return
 		case <-time.After(5 * time.Second):
-			err := sendHeartbeat(j)
+			lastSuccessfulHeartbeat = time.Now()
+			isConflict, err := sendHeartbeat(j)
 
 			if err != nil {
 				log.Println(err)
+			}
+
+			if isConflict || err != nil && time.Since(l) > time.Second*15 {
+				cancel()
+				return
+			}
+
+			if err == nil {
+				l = lastSuccessfulHeartbeat
 			}
 		}
 	}
@@ -136,6 +154,7 @@ func keepAlive(j api.WorkResponse, quit <-chan bool) {
 
 func main() {
 	for {
+		lastSuccessfulHeartbeat := time.Now()
 		job, found, err := askForWork()
 
 		if err != nil {
@@ -149,12 +168,15 @@ func main() {
 			continue
 		}
 
+		ctx, cancel := context.WithCancel(context.Background())
 		quit := make(chan bool)
-		go keepAlive(job, quit)
+		go keepAlive(job, quit, cancel, lastSuccessfulHeartbeat)
 
-		exitCode, output := runJob(job)
-		close(quit)
+		exitCode, output := runJob(ctx, job)
 		log.Printf("job ran and returned exit_code: %d, output: %q", exitCode, output)
+
+		close(quit)
+		cancel()
 
 		err = reportResult(job, exitCode, output)
 
