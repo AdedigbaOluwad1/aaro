@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,18 +17,25 @@ import (
 const coordinatorURL = "http://localhost:8080"
 
 func runJob(job api.WorkResponse) (int, string) {
-	out, err := exec.Command(job.Command, job.Args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(job.TimeoutSeconds)*time.Second)
+	defer cancel()
 
+	cmd := exec.CommandContext(ctx, job.Command, job.Args...)
+	cmd.WaitDelay = time.Second
+
+	out, err := cmd.CombinedOutput()
 	var exitError *exec.ExitError
-	if errors.As(err, &exitError) {
-		return exitError.ExitCode(), string(out)
-	}
 
-	if err != nil {
+	switch {
+	case err == nil:
+		return 0, string(out)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return -1, fmt.Sprintf("%s\n timed out after %d secs", string(out), job.TimeoutSeconds)
+	case errors.As(err, &exitError):
+		return exitError.ExitCode(), string(out)
+	default:
 		return -1, err.Error()
 	}
-
-	return 0, string(out)
 }
 
 func reportResult(job api.WorkResponse, exitCode int, output string) error {
