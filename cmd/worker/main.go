@@ -125,28 +125,28 @@ func sendHeartbeat(j api.WorkResponse) (bool, error) {
 	return false, nil
 }
 
-func keepAlive(j api.WorkResponse, quit <-chan bool, cancel context.CancelFunc, l time.Time) {
-	lastSuccessfulHeartbeat := l
+func keepAlive(j api.WorkResponse, quit <-chan bool, cancel context.CancelFunc, lastSuccess time.Time) {
+	sentAt := lastSuccess
 
 	for {
 		select {
 		case <-quit:
 			return
 		case <-time.After(5 * time.Second):
-			lastSuccessfulHeartbeat = time.Now()
+			sentAt = time.Now()
 			isConflict, err := sendHeartbeat(j)
 
 			if err != nil {
 				log.Println(err)
 			}
 
-			if isConflict || err != nil && time.Since(l) > time.Second*15 {
+			if isConflict || err != nil && time.Since(lastSuccess) > time.Second*15 {
 				cancel()
 				return
 			}
 
 			if err == nil {
-				l = lastSuccessfulHeartbeat
+				lastSuccess = sentAt
 			}
 		}
 	}
