@@ -8,7 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os/exec"
-	"strconv"
+	"time"
 
 	"github.com/adedigbaoluwad1/aaro/api"
 )
@@ -35,66 +35,83 @@ func reportResult(job api.WorkResponse, exitCode int, output string) error {
 	reqJson, err := json.Marshal(req)
 
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	url := fmt.Sprintf("%s/jobs/%d/result", coordinatorURL, job.ID)
 	res, err := http.Post(url, "application/json", bytes.NewReader(reqJson))
 
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer res.Body.Close()
 
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusConflict {
-		return errors.New(strconv.Itoa(res.StatusCode))
+		return fmt.Errorf("job with id %d failed with status %d", job.ID, res.StatusCode)
 	} else if res.StatusCode == http.StatusConflict {
 		log.Printf("job %d lost", job.ID)
 	}
 	return nil
 }
 
-func main() {
+func askForWork() (api.WorkResponse, bool, error) {
 	body, err := json.Marshal(api.WorkRequest{WorkerID: "w1"})
 
 	if err != nil {
-		log.Fatal(err)
+		return api.WorkResponse{}, false, err
 	}
 
 	r, err := http.Post(coordinatorURL+"/work", "application/json", bytes.NewReader(body))
 
 	if err != nil {
-		log.Fatal(err)
+		return api.WorkResponse{}, false, err
 	}
 	defer r.Body.Close()
 
 	if r.StatusCode == http.StatusNoContent {
-		log.Println("no work")
-		return
+		return api.WorkResponse{}, false, nil
 	}
 
 	if r.StatusCode != http.StatusOK {
-		log.Println(r.StatusCode)
-		return
+		return api.WorkResponse{}, false, fmt.Errorf("%d", r.StatusCode)
 	}
 
 	var res api.WorkResponse
 	err = json.NewDecoder(r.Body).Decode(&res)
 
 	if err != nil {
-		log.Fatal("invalid JSON response")
+		return api.WorkResponse{}, false, fmt.Errorf("%w", err)
 	}
 
 	if res.Command == "" {
-		log.Fatal("empty command recieved")
+		return api.WorkResponse{}, false, errors.New("empty command recieved")
 	}
 
-	log.Printf("%+v", res)
-	exitCode, output := runJob(res)
-	log.Printf("job ran and returned exit_code: %d, output: %q", exitCode, output)
+	return res, true, nil
+}
 
-	err = reportResult(res, exitCode, output)
-	if err != nil {
-		log.Println(err)
+func main() {
+	for {
+		job, found, err := askForWork()
+
+		if err != nil {
+			log.Println(err)
+			time.Sleep(time.Second)
+			continue
+		}
+
+		if !found {
+			time.Sleep(time.Second)
+			continue
+		}
+
+		exitCode, output := runJob(job)
+		log.Printf("job ran and returned exit_code: %d, output: %q", exitCode, output)
+
+		err = reportResult(job, exitCode, output)
+
+		if err != nil {
+			log.Println(err)
+		}
 	}
 }
