@@ -17,3 +17,7 @@ type ResultRequest struct {
 	ExitCode *int   `json:"exit_code"`
 	Output   string `json:"output"`
 }
+
+type HeartbeatRequest struct {
+	Attempt int `json:"attempt"`
+}

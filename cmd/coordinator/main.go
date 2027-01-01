@@ -14,6 +14,8 @@ import (
 	"github.com/adedigbaoluwad1/aaro/job"
 )
 
+const leaseTime = 15
+
 type lease struct {
 	attemptNo int
 	expiresAt time.Time
@@ -167,7 +169,7 @@ func (s *server) handleWork(w http.ResponseWriter, r *http.Request) {
 	j, err := s.store.Assign(req.WorkerID)
 
 	if err == nil {
-		s.leases[j.ID] = lease{j.Attempt, time.Now().Add(15 * time.Second)}
+		s.leases[j.ID] = lease{j.Attempt, time.Now().Add(leaseTime * time.Second)}
 	}
 	s.mu.Unlock()
 
@@ -241,6 +243,40 @@ func (s *server) handleReportResult(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+func (s *server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+
+	if err != nil {
+		http.Error(w, "invalid path param: id", http.StatusBadRequest)
+		return
+	}
+
+	var req api.HeartbeatRequest
+	err = json.NewDecoder(r.Body).Decode(&req)
+
+	if err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	if req.Attempt < 1 {
+		http.Error(w, "invalid or missing required field: attempt", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.leases[id]
+
+	if ok && l.attemptNo == req.Attempt && !time.Now().After(l.expiresAt) {
+		s.leases[id] = lease{l.attemptNo, time.Now().Add(leaseTime * time.Second)}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	w.WriteHeader(http.StatusConflict)
+}
+
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "ok")
 }
@@ -255,6 +291,7 @@ func main() {
 	mux.HandleFunc("GET /jobs/{id}", srv.handleGetJob)
 	mux.HandleFunc("POST /work", srv.handleWork)
 	mux.HandleFunc("POST /jobs/{id}/result", srv.handleReportResult)
+	mux.HandleFunc("POST /jobs/{id}/heartbeat", srv.handleHeartbeat)
 
 	err := http.ListenAndServe("localhost:8080", mux)
 	log.Fatal(err)

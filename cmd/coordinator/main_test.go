@@ -413,3 +413,46 @@ func TestExpireLeasesWhileServing(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func sendHeartbeat(srv *server, id, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/jobs/"+id+"/heartbeat", strings.NewReader(body))
+	r.SetPathValue("id", id)
+	srv.handleHeartbeat(w, r)
+	return w
+}
+
+func TestHeartbeat(t *testing.T) {
+	tests := []struct {
+		name      string
+		leaseLeft time.Duration
+		id        string
+		body      string
+		want      int
+		renewed   bool
+	}{
+		{"current attempt", 2 * time.Second, "1", `{"attempt":1}`, http.StatusOK, true},
+		{"wrong attempt", 2 * time.Second, "1", `{"attempt":2}`, http.StatusConflict, false},
+		{"lease already ran out", -time.Millisecond, "1", `{"attempt":1}`, http.StatusConflict, false},
+		{"unknown job", 2 * time.Second, "99", `{"attempt":1}`, http.StatusConflict, false},
+		{"missing attempt", 2 * time.Second, "1", `{}`, http.StatusBadRequest, false},
+		{"broken JSON", 2 * time.Second, "1", `{broken`, http.StatusBadRequest, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := newServer()
+			submit(srv, `{"request_id":"abc","command":"echo"}`)
+			askForWork(srv, `{"worker_id":"w1"}`)
+			srv.leases[1] = lease{attemptNo: 1, expiresAt: time.Now().Add(tt.leaseLeft)}
+
+			if w := sendHeartbeat(srv, tt.id, tt.body); w.Code != tt.want {
+				t.Errorf("status = %d, want %d", w.Code, tt.want)
+			}
+
+			if renewed := time.Until(srv.leases[1].expiresAt) > 10*time.Second; renewed != tt.renewed {
+				t.Errorf("lease renewed = %t, want %t", renewed, tt.renewed)
+			}
+		})
+	}
+}
